@@ -68,6 +68,16 @@ p.body{font-size:14px;line-height:1.5;color:#5d728c;margin:8px 0 0}
   opacity:0;transition:opacity .3s;text-align:center;max-width:80vw}
 .hint.on{opacity:1}
 
+@media (max-width:470px){
+  .hudTop{gap:5px}
+  .pill{padding:7px 10px;font-size:11px;gap:5px}
+  .pill .ic{width:14px;height:14px}
+  .hp i{width:15px;height:15px}
+  .hp{padding:6px 9px}
+  #btnPause{width:36px;height:36px;border-radius:12px}
+  .hint{font-size:12px;padding:9px 13px}
+}
+
 /* ---------- level select ---------- */
 .grid{display:grid;grid-template-columns:repeat(5,1fr);gap:9px;margin-top:16px}
 .lv{position:relative;aspect-ratio:1;border-radius:15px;border:1px solid #dbe6f1;background:#f2f6fa;
@@ -422,9 +432,9 @@ function updateCamera(instant) {
   var p = game.player;
   var cx = p ? p.x : ww / 2, cy = p ? p.y : wh / 2;
   var ox, oy;
-  if (ww * s <= availW) ox = padSide + (availW - ww * s) / 2;
+  if (ww * s <= availW) ox = (view.w - ww * s) / 2;
   else ox = padSide + clamp(availW / 2 - cx * s, availW - ww * s, 0);
-  if (wh * s <= availH) oy = padTop + (availH - wh * s) / 2;
+  if (wh * s <= availH) oy = (view.h - wh * s) / 2;
   else oy = padTop + clamp(availH / 2 - cy * s, availH - wh * s, 0);
   view.ox = ox; view.oy = oy;
 }
