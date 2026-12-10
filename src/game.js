@@ -1473,8 +1473,8 @@ function makeCharacter(kind) {
     var slit = new THREE.MeshStandardMaterial({ color: 0x2f8ea6, emissive: 0x2b8ba6, emissiveIntensity: 0.28, roughness: 0.6 });
     hbox(0.046, 0.011, 0.012, 0, 0.915, -0.097, slit);
     /* rim light: a thin cool edge on the crown and the shoulder line only */
-    var rimM = new THREE.MeshStandardMaterial({ color: 0x3d7285, emissive: 0x2f7f96, emissiveIntensity: 0.32, roughness: 0.55 });
-    var crown = new THREE.Mesh(new THREE.TorusGeometry(CHAR_H * 0.088, CHAR_H * 0.006, 4, 12), rimM);
+    var rimM = new THREE.MeshStandardMaterial({ color: 0x4a8ba0, emissive: 0x3d97b0, emissiveIntensity: 0.46, roughness: 0.5 });
+    var crown = new THREE.Mesh(new THREE.TorusGeometry(CHAR_H * 0.094, CHAR_H * 0.0085, 4, 14), rimM);
     crown.position.set(0, CHAR_H * 0.972, -CHAR_H * 0.005);
     crown.rotation.x = Math.PI / 2;
     headDress.add(crown);
@@ -1499,8 +1499,17 @@ function makeCharacter(kind) {
     helm.position.y = CHAR_H * 0.948;
     helm.castShadow = true;
     headDress.add(helm);
-    var brim = hbox(0.165, 0.016, 0.090, 0, 0.930, -0.078, helmM);
-    brim.rotation.x = 0.16;
+    /* the brim rings the whole helmet, so it still reads as a helmet from the
+       steep game camera; the front lip gives the facing a clear edge */
+    var brim = new THREE.Mesh(
+      new THREE.CylinderGeometry(CHAR_H * 0.120, CHAR_H * 0.132, CHAR_H * 0.017, 10),
+      helmM
+    );
+    brim.position.y = CHAR_H * 0.916;
+    brim.castShadow = true;
+    headDress.add(brim);
+    var lip = hbox(0.150, 0.013, 0.052, 0, 0.918, -0.098, helmM);
+    lip.rotation.x = 0.14;
     dbox(0.13, 0.17, 0.04, 0, 0.695, -0.095, dm(0xd6cfb4));
   }
   g.add(dress);
