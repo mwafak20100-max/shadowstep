@@ -1,12 +1,14 @@
 name: build index.html
 
-# The game is a single self-contained index.html. three.js is too large to commit
-# through the web editor, so this workflow inlines it on every change to the sources.
+# The game is a single self-contained index.html plus the character models.
+# three.js is too large to commit through the web editor, so this workflow inlines it
+# on every change to the sources and unpacks the gzipped models.
 on:
   push:
     branches: [main]
     paths:
       - 'src/**'
+      - 'assets/**'
       - 'build.js'
       - '.github/workflows/build.yml'
   workflow_dispatch:
@@ -23,17 +25,17 @@ jobs:
         with:
           node-version: '20'
       - name: Install three.js
-        run: npm install --no-save three@0.149.0
-      - name: Build index.html
+        run: npm install --no-save three@0.137.0
+      - name: Build index.html and models
         run: node build.js
-      - name: Commit the built file
+      - name: Commit the built files
         run: |
           git config user.name "shadowstep build bot"
           git config user.email "actions@users.noreply.github.com"
-          git add index.html
+          git add index.html models
           if git diff --staged --quiet; then
-            echo "index.html unchanged"
+            echo "nothing changed"
           else
-            git commit -m "build: inline three.js and game code"
+            git commit -m "build: inline three.js, unpack models"
             git push
           fi
