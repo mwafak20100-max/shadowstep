@@ -2450,7 +2450,7 @@ function syncWorld(dt) {
       ex = Math.min(Math.max(ex, TILE * 0.1), (lv.w - 0.1) * TILE);
       ey = Math.min(Math.max(ey, TILE * 0.1), (lv.h - 0.1) * TILE);
       pos.setXYZ(r + 1, ex * U, 0, ey * U);
-      var band = Math.min(0.42, d * 0.26);
+      var band = Math.min(TILE * 0.05, d * 0.26);
       var bx = gd.x + Math.cos(a) * Math.max(0, d - band);
       var by = gd.y + Math.sin(a) * Math.max(0, d - band);
       epos.setXYZ(r * 2, ex * U, 0, ey * U);
