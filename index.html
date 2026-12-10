@@ -4972,11 +4972,11 @@ function fitCameraToRoom() {
   if (!lv || !camera) return;
   camPortrait = camera.aspect < 0.95;
   var pts = [];
-  /* in portrait only the room's short axis has to fit the width; the long
-     axis is allowed to run off the top and bottom, because the camera
-     follows the player along it */
-  var xs = camPortrait ? [lv.w / 2] : [0, lv.w];
-  var zs = [0, lv.h];
+  /* in portrait the room's long axis fills the screen height and the short
+     axis overflows sideways, so only the long axis has to fit the frame; the
+     camera slides along the short axis with the player */
+  var xs = [0, lv.w];
+  var zs = camPortrait ? [lv.h / 2] : [0, lv.h];
   for (var i = 0; i < xs.length; i++) {
     for (var j = 0; j < zs.length; j++) {
       pts.push([xs[i], 0, zs[j]]);
@@ -5010,9 +5010,9 @@ function fitCameraToRoom() {
     camera.lookAt(rig.look);
     camera.updateMatrixWorld();
     var a0 = new THREE.Vector3(lv.w / 2, 0, lv.h / 2).project(camera);
-    var a1 = new THREE.Vector3(lv.w / 2 + 1, 0, lv.h / 2).project(camera);
-    var pxPerTile = Math.abs(a1.y - a0.y) * view.h * 0.5;
-    if (pxPerTile > 0.01) camSpanX = view.h / pxPerTile;
+    var a1 = new THREE.Vector3(lv.w / 2, 0, lv.h / 2 + 1).project(camera);
+    var pxPerTile = Math.abs(a1.x - a0.x) * view.w * 0.5;
+    if (pxPerTile > 0.01) camSpanX = view.w / pxPerTile;
   }
   if (scene.fog) {
     scene.fog.near = 15 * camFit;
@@ -5029,10 +5029,24 @@ function updateCamera(instant) {
     tz = lv.h / 2;
     if (camPortrait && camSpanX > 0) {
       var half = camSpanX / 2;
-      var want = game.player ? game.player.x / TILE : tx;
-      var lo = Math.min(half, lv.w / 2);
-      var hi = Math.max(lv.w - half, lv.w / 2);
-      tx = clamp(want, lo, hi);
+      var want = game.player ? game.player.y / TILE : tz;
+      var lo = Math.min(half, lv.h / 2);
+      var hi = Math.max(lv.h - half, lv.h / 2);
+      tz = clamp(want, lo, hi);
+      /* a guard outside the crop would be unreachable by sight: nudge toward
+         the nearest one, a little, instead of zooming out */
+      if (game.player && lv.guards && lv.guards.length) {
+        var bestD = 1e9, gz = null;
+        for (var gi = 0; gi < lv.guards.length; gi++) {
+          var g = lv.guards[gi];
+          if (g.down) continue;
+          var d = Math.abs(g.x - game.player.x) + Math.abs(g.y - game.player.y);
+          if (d < bestD) { bestD = d; gz = g.y / TILE; }
+        }
+        if (gz !== null && Math.abs(gz - tz) > half * 0.5) {
+          tz = clamp(tz + clamp(gz - tz, -half * 0.3, half * 0.3), lo, hi);
+        }
+      }
     }
   }
   var rig = camRig(camFit, tx, tz);
