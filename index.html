@@ -4878,7 +4878,9 @@ var Poki = {
 var cv = document.getElementById('cv');
 var renderer = null, scene = null, camera = null, dirLight = null, playerLight = null;
 var view = { w: 1, h: 1, dpr: 1 };
-var CAM_UP = 7.0, CAM_BACK = 5.15;
+var CAM_UP = 8.8, CAM_BACK = 6.7;
+var CAM_UP_BASE = 8.8, CAM_BACK_BASE = 6.7;
+var camFit = 1;
 var camLook = null, camPos = null;
 var _ray = new THREE.Raycaster();
 var _plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -4891,7 +4893,7 @@ function initRenderer() {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   if (THREE.sRGBEncoding !== undefined) renderer.outputEncoding = THREE.sRGBEncoding;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.86;
+  renderer.toneMappingExposure = 0.62;
 
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x05070b);
@@ -4938,10 +4940,63 @@ function resize() {
   renderer.setPixelRatio(dpr);
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
-  /* on a tall phone screen widen the lens so the room stays readable sideways */
-  camera.fov = 36 * clamp(1.35 / camera.aspect, 1, 1.65);
+  /* a small widen on tall screens, the fit below does the real work */
+  camera.fov = 36 * clamp(1.35 / camera.aspect, 1, 1.35);
   camera.updateProjectionMatrix();
+  fitCameraToRoom();
   updateCamera(true);
+}
+
+/* the rig: on a landscape screen the camera sits behind the room, on a portrait
+   screen it turns a quarter turn so the room's long side runs up the screen */
+var camPortrait = false;
+
+function camRig(s) {
+  var lv = game.level;
+  var cx = lv ? lv.w / 2 : 0, cz = lv ? lv.h / 2 : 0;
+  var up = CAM_UP_BASE * s, back = CAM_BACK_BASE * s;
+  if (camPortrait) {
+    return { pos: new THREE.Vector3(cx - back, up, cz), look: new THREE.Vector3(cx, 0, cz) };
+  }
+  return { pos: new THREE.Vector3(cx, up, cz + back), look: new THREE.Vector3(cx, 0, cz) };
+}
+
+/* pull the camera back until the whole room, walls included, fills the frame */
+function fitCameraToRoom() {
+  var lv = game.level;
+  if (!lv || !camera) return;
+  camPortrait = camera.aspect < 0.95;
+  var pts = [];
+  var xs = [0, lv.w], zs = [0, lv.h];
+  for (var i = 0; i < 2; i++) {
+    for (var j = 0; j < 2; j++) {
+      pts.push([xs[i], 0, zs[j]]);
+      pts.push([xs[i], 1.16, zs[j]]);
+    }
+  }
+  var lo = 0.6, hi = 6.0, mid = 1;
+  var v = new THREE.Vector3();
+  var rig;
+  for (var it = 0; it < 22; it++) {
+    mid = (lo + hi) / 2;
+    rig = camRig(mid);
+    camera.position.copy(rig.pos);
+    camera.lookAt(rig.look);
+    camera.updateMatrixWorld();
+    var fits = true;
+    for (var k = 0; k < pts.length; k++) {
+      v.set(pts[k][0], pts[k][1], pts[k][2]).project(camera);
+      if (Math.abs(v.x) > 1.06 || Math.abs(v.y) > 1.04) fits = false;
+    }
+    if (fits) hi = mid; else lo = mid;
+  }
+  camFit = hi;
+  CAM_UP = CAM_UP_BASE * camFit;
+  CAM_BACK = CAM_BACK_BASE * camFit;
+  if (scene.fog) {
+    scene.fog.near = 15 * camFit;
+    scene.fog.far = 27 * camFit;
+  }
 }
 
 /* camera rig: high, slightly behind, looking down the same angle as the reference */
@@ -4949,14 +5004,12 @@ function updateCamera(instant) {
   var lv = game.level;
   var tx = 0, tz = 0;
   if (lv) {
-    var p = game.player;
-    var px = p ? p.x / TILE : lv.w / 2;
-    var pz = p ? p.y / TILE : lv.h / 2;
-    tx = clamp(px, 0.6, lv.w - 0.6);
-    tz = clamp(pz, 0.6, lv.h - 0.6);
+    tx = lv.w / 2;
+    tz = lv.h / 2;
   }
-  var wantLook = new THREE.Vector3(tx, 0, tz);
-  var wantPos = new THREE.Vector3(tx, CAM_UP, tz + CAM_BACK);
+  var rig = camRig(camFit);
+  var wantLook = rig.look.clone();
+  var wantPos = rig.pos.clone();
   if (instant || !camLook) {
     camLook.copy(wantLook);
     camPos.copy(wantPos);
@@ -5497,10 +5550,11 @@ function startLevel(index, opts) {
   game.reviveUsed = false;
   game.guardsDown = 0; game.chestOpen = 0;
   game.state = 'playing';
+  fitCameraToRoom();
   updateCamera(true);
   hideAllScreens();
   hudEl.classList.add('on');
-  hudLevel.textContent = 'LEVEL ' + (index + 1);
+  hudLevel.textContent = 'LEVEL ' + (index + 1) + ' \u00b7 ' + game.level.name.toUpperCase();
   updateHud();
   if (index === 0) setHint('Drag to move · get behind a guard and punch', 3.2);
   else if (index === 1) setHint('Stay out of the red cones', 2.4);
@@ -5847,6 +5901,38 @@ var U = 1 / TILE;                 // 2D units -> tiles
 var W = { root: null, idx: -1, cones: [], guards: [], player: null, chest: null, lid: null, chips: [], dust: null, flames: [], lampPools: [], glowTex: null, blobTex: null, pool: null };
 
 /* ---------------- textures ---------------- */
+function rugTexture() {
+  var c = document.createElement('canvas');
+  c.width = c.height = 256;
+  var g = c.getContext('2d');
+  g.fillStyle = '#2c2c31';
+  g.fillRect(0, 0, 256, 256);
+  g.strokeStyle = '#4e4e58';
+  g.lineWidth = 24;
+  g.strokeRect(12, 12, 232, 232);
+  g.strokeStyle = '#141418';
+  g.lineWidth = 6;
+  g.strokeRect(30, 30, 196, 196);
+  g.save();
+  g.translate(128, 128);
+  g.rotate(Math.PI / 4);
+  g.strokeStyle = '#585863';
+  g.lineWidth = 9;
+  g.strokeRect(-44, -44, 88, 88);
+  g.strokeStyle = '#38383f';
+  g.lineWidth = 5;
+  g.strokeRect(-22, -22, 44, 44);
+  g.restore();
+  for (var i = 0; i < 3600; i++) {
+    var v = Math.random() < 0.5 ? 22 : 66;
+    g.fillStyle = 'rgba(' + v + ',' + v + ',' + (v + 5) + ',0.22)';
+    g.fillRect(Math.random() * 256, Math.random() * 256, 2, 1);
+  }
+  var t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
 function tileTexture() {
   var c = document.createElement('canvas');
   c.width = c.height = 256;
@@ -5943,8 +6029,8 @@ function rugTexture(seed) {
 
 /* ---------------- characters (Kenney "Mini Characters", CC0) ---------------- */
 var MODELS = {};
-var MODEL_KINDS = ['assassin', 'guard', 'guard2', 'captain'];
-var CHAR_H = 1.34;          // world height of a character
+var MODEL_KINDS = ['assassin', 'guard', 'guard2', 'captain', 'm-a', 'm-b', 'm-c', 'm-d', 'm-e', 'm-f'];
+var CHAR_H = 1.06;          // world height of a character
 var MODEL_YAW = Math.PI;    // model forward is +Z; our convention is -Z
 
 function loadModels(done) {
@@ -5987,12 +6073,41 @@ function makeCharacter(kind) {
         o.material = o.material.clone();
         o.material.roughness = 0.88;
         o.material.metalness = 0.0;
-        if (kind === 'assassin') o.material.color.setHex(0x5b6474);
+        if (kind === 'assassin') {
+          /* the pack is a colourful chibi; for the assassin the texture fights the
+             dark cloth read, so drop it and keep the shape as flat dark cloth */
+          o.material.map = null;
+          o.material.color.setHex(0x0d1017);
+          o.material.flatShading = true;
+          o.material.needsUpdate = true;
+        }
       }
     }
   });
   g.add(model);
   ud.model = model;
+
+  /* the pack has no hooded character, so the assassin gets a dark hood and cloak
+     fitted over the model: the pointed cowl is what makes it read from above */
+  if (kind === 'assassin') {
+    var headY = CHAR_H * 0.80;
+    var cloth = new THREE.MeshStandardMaterial({ color: 0x07090d, roughness: 1.0, flatShading: true });
+    var hood = new THREE.Mesh(new THREE.ConeGeometry(CHAR_H * 0.235, CHAR_H * 0.46, 9), cloth);
+    hood.position.set(0, headY + CHAR_H * 0.10, -CHAR_H * 0.03);
+    hood.rotation.x = -0.10;
+    hood.castShadow = true;
+    var cowl = new THREE.Mesh(new THREE.CylinderGeometry(CHAR_H * 0.235, CHAR_H * 0.20, CHAR_H * 0.20, 9), cloth);
+    cowl.position.y = headY - CHAR_H * 0.06;
+    cowl.castShadow = true;
+    var cloak = new THREE.Mesh(new THREE.ConeGeometry(CHAR_H * 0.34, CHAR_H * 0.46, 9, 1, true), cloth);
+    cloak.position.y = CHAR_H * 0.52;
+    cloak.material.side = THREE.DoubleSide;
+    cloak.castShadow = true;
+    var hoodGrp = new THREE.Group();
+    hoodGrp.add(hood, cowl, cloak);
+    g.add(hoodGrp);
+    ud.hoodGrp = hoodGrp;
+  }
 
   var mixer = new THREE.AnimationMixer(model);
   (src.animations || []).forEach(function (clip) {
@@ -6041,8 +6156,9 @@ function dimHex(hex, k) {
   c.multiplyScalar(k);
   return c.getHex();
 }
+var PLAYER_OVERRIDE = null;
 function playerKind() {
-  return 'assassin';
+  return PLAYER_OVERRIDE || 'assassin';
 }
 function guardKind(g, i) {
   if (g.type === 'commander') return 'captain';
@@ -6085,7 +6201,7 @@ function buildWorld(lv) {
   /* floor */
   var tex = tileTexture();
   tex.repeat.set(lv.w, lv.h);
-  var floorTint = [0x9aa4b6, 0xa8a598, 0x93a0ad, 0xa89e8e][lv.index % 4];
+  var floorTint = [0x6d788a, 0x7b786d, 0x68747f, 0x7b7264][lv.index % 4];
   var floor = new THREE.Mesh(
     new THREE.PlaneGeometry(lv.w, lv.h),
     new THREE.MeshStandardMaterial({ map: tex, color: floorTint, roughness: 0.96, metalness: 0.0 })
@@ -6095,16 +6211,19 @@ function buildWorld(lv) {
   floor.receiveShadow = true;
   root.add(floor);
 
+
+  /* tile scan */
+  /* the room stands on a dark floor that runs out past the frame, so the view
+     never ends in black void and the room is not floating on a plinth */
   var ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(90, 90),
-    new THREE.MeshStandardMaterial({ color: 0x04060a, roughness: 1 })
+    new THREE.PlaneGeometry(260, 260),
+    new THREE.MeshStandardMaterial({ color: 0x0b0f16, roughness: 1, metalness: 0 })
   );
   ground.rotation.x = -Math.PI / 2;
-  ground.position.set(lv.w / 2, -0.03, lv.h / 2);
+  ground.position.set(lv.w / 2, -0.02, lv.h / 2);
   ground.receiveShadow = true;
   root.add(ground);
 
-  /* tile scan */
   var walls = [], crates = [], corners = [], openNearWall = [];
   function isWall(x, y) {
     if (x < 0 || y < 0 || x >= lv.w || y >= lv.h) return true;
@@ -6162,13 +6281,13 @@ function buildWorld(lv) {
   if (crates.length) {
     var cm = new THREE.InstancedMesh(
       new THREE.BoxGeometry(0.82, 0.72, 0.82),
-      new THREE.MeshStandardMaterial({ color: 0x2a1d10, roughness: 0.9 }),
+      new THREE.MeshStandardMaterial({ color: 0x1c1409, roughness: 0.9 }),
       crates.length
     );
     cm.castShadow = true; cm.receiveShadow = true;
     var lids = new THREE.InstancedMesh(
       new THREE.BoxGeometry(0.86, 0.06, 0.86),
-      new THREE.MeshStandardMaterial({ color: 0x352618, roughness: 0.86 }),
+      new THREE.MeshStandardMaterial({ color: 0x241a10, roughness: 0.86 }),
       crates.length
     );
     for (var k = 0; k < crates.length; k++) {
@@ -6261,6 +6380,282 @@ function buildWorld(lv) {
     root.add(pm);
   }
 
+  /* ---------------- room dressing ----------------
+     a room has to read as a place: a rug, a stone border where the floor
+     changes, and furniture of one kind pushed up against the walls.
+     Nothing is placed on a tile a guard, the player or the exit uses. */
+  var kindNames = ['storeroom', 'guardroom', 'kitchen', 'study'];
+  var kindSeed = 0;
+  for (var kn = 0; kn < lv.name.length; kn++) kindSeed = (kindSeed * 31 + lv.name.charCodeAt(kn)) % 9973;
+  var roomKind = kindSeed % 4;
+  var KIND_RUG = [0x7a2e36, 0x2f4a68, 0x6a4a28, 0x4a3560];
+  if (!W.rugTex) W.rugTex = rugTexture();
+
+  var used = {};
+  function useTile(x, y) { used[x + ',' + y] = 1; }
+  for (var gi2 = 0; gi2 < lv.guards.length; gi2++) {
+    var gp = lv.guards[gi2];
+    if (gp.pts) {
+      for (var pi3 = 0; pi3 < gp.pts.length; pi3++) {
+        useTile(Math.floor(gp.pts[pi3].x), Math.floor(gp.pts[pi3].y));
+        if (pi3 > 0) {
+          var ax = Math.floor(gp.pts[pi3 - 1].x), ay = Math.floor(gp.pts[pi3 - 1].y);
+          var bx = Math.floor(gp.pts[pi3].x), by = Math.floor(gp.pts[pi3].y);
+          var steps = Math.max(Math.abs(bx - ax), Math.abs(by - ay));
+          for (var st = 0; st <= steps; st++) {
+            useTile(Math.round(ax + (bx - ax) * st / Math.max(1, steps)), Math.round(ay + (by - ay) * st / Math.max(1, steps)));
+          }
+        }
+      }
+    } else {
+      useTile(Math.floor(gp.x), Math.floor(gp.y));
+    }
+  }
+  useTile(Math.floor(lv.start.x), Math.floor(lv.start.y));
+  useTile(lv.exit.tx, lv.exit.ty);
+  for (var ch2 = 0; ch2 < lv.chips.length; ch2++) useTile(Math.floor(lv.chips[ch2].x), Math.floor(lv.chips[ch2].y));
+
+  var openFree = [];
+  for (var fy = 0; fy < lv.h; fy++) {
+    for (var fx = 0; fx < lv.w; fx++) {
+      if (lv.tiles[fy][fx] !== 0) continue;
+      openFree.push([fx, fy]);
+    }
+  }
+  function touchesWall(c) {
+    return isWall(c[0] - 1, c[1]) || isWall(c[0] + 1, c[1]) || isWall(c[0], c[1] - 1) || isWall(c[0], c[1] + 1);
+  }
+  function wallSide(c) {
+    if (isWall(c[0], c[1] - 1)) return 0;
+    if (isWall(c[0], c[1] + 1)) return 1;
+    if (isWall(c[0] - 1, c[1])) return 2;
+    return 3;
+  }
+
+  /* stone border one tile in from the wall: the floor changes where the room does */
+  var border = openFree.filter(touchesWall);
+  if (border.length) {
+    var borderMesh = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.99, 0.02, 0.99),
+      new THREE.MeshStandardMaterial({ color: 0x2c333e, roughness: 0.95 }),
+      border.length
+    );
+    borderMesh.receiveShadow = true;
+    for (var bd = 0; bd < border.length; bd++) {
+      dummy.position.set(border[bd][0] + 0.5, 0.004, border[bd][1] + 0.5);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      borderMesh.setMatrixAt(bd, dummy.matrix);
+    }
+    root.add(borderMesh);
+  }
+
+  /* rug in the open middle */
+  var rugSpot = null, rugBest = -1;
+  for (var of = 0; of < openFree.length; of++) {
+    var oc = openFree[of];
+    if (used[oc[0] + ',' + oc[1]]) continue;
+    if (oc[0] < 2 || oc[1] < 2 || oc[0] > lv.w - 3 || oc[1] > lv.h - 3) continue;
+    var roomy = 0;
+    for (var oy = -1; oy <= 1; oy++) for (var ox = -1; ox <= 1; ox++) {
+      if (!isWall(oc[0] + ox, oc[1] + oy)) roomy++;
+    }
+    if (roomy === 9 && rugBest < 0) { rugBest = 0; rugSpot = oc; }
+  }
+  if (rugSpot) {
+    var rx = rugSpot[0] + 0.5, rz = rugSpot[1] + 0.5;
+    var wide = 2.6, deep = 2.0;
+    var rugOuter = new THREE.Mesh(
+      new THREE.PlaneGeometry(wide, deep),
+      new THREE.MeshStandardMaterial({ color: KIND_RUG[roomKind], roughness: 1, map: W.rugTex })
+    );
+    rugOuter.rotation.x = -Math.PI / 2;
+    rugOuter.position.set(rx, 0.007, rz);
+    rugOuter.receiveShadow = true;
+    var rugInner = new THREE.Mesh(
+      new THREE.PlaneGeometry(wide - 0.36, deep - 0.36),
+      new THREE.MeshStandardMaterial({ color: KIND_RUG[roomKind], roughness: 1, map: W.rugTex })
+    );
+    rugInner.rotation.x = -Math.PI / 2;
+    rugInner.position.set(rx, 0.010, rz);
+    rugInner.receiveShadow = true;
+    root.add(rugOuter, rugInner);
+  }
+
+  /* furniture, one kind per room, pushed against the walls */
+  var matDarkWood = new THREE.MeshStandardMaterial({ color: 0x2a1c10, roughness: 0.9 });
+  var matMidWood = new THREE.MeshStandardMaterial({ color: 0x30200f, roughness: 0.88 });
+  var matIron = new THREE.MeshStandardMaterial({ color: 0x4a443c, roughness: 0.5, metalness: 0.55 });
+
+  function makeTable(w, h, d) {
+    var g2 = new THREE.Group();
+    var top = new THREE.Mesh(new THREE.BoxGeometry(w, 0.09, d), matMidWood);
+    top.position.y = h; top.castShadow = true; top.receiveShadow = true;
+    g2.add(top);
+    for (var lx = -1; lx <= 1; lx += 2) {
+      for (var lz = -1; lz <= 1; lz += 2) {
+        var leg = new THREE.Mesh(new THREE.BoxGeometry(0.07, h, 0.07), matDarkWood);
+        leg.position.set(lx * (w / 2 - 0.09), h / 2, lz * (d / 2 - 0.09));
+        leg.castShadow = true;
+        g2.add(leg);
+      }
+    }
+    return g2;
+  }
+  function makeShelf(w, h, d, withBooks) {
+    var g2 = new THREE.Group();
+    var back = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.05), matDarkWood);
+    back.position.set(0, h / 2, -d / 2 + 0.03);
+    back.castShadow = true;
+    g2.add(back);
+    var bookCols = [0x5d2b2b, 0x2f4152, 0x4a4a2c, 0x3c2a44];
+    for (var s2 = 0; s2 < 3; s2++) {
+      var shelfY = 0.16 + s2 * (h - 0.3) / 2;
+      var slat = new THREE.Mesh(new THREE.BoxGeometry(w, 0.045, d), matMidWood);
+      slat.position.set(0, shelfY, 0);
+      slat.castShadow = true; slat.receiveShadow = true;
+      g2.add(slat);
+      if (!withBooks) continue;
+      for (var b3 = 0; b3 < 4; b3++) {
+        var bh = 0.11 + rnd() * 0.09;
+        var bk = new THREE.Mesh(
+          new THREE.BoxGeometry(0.055 + rnd() * 0.045, bh, 0.15 + rnd() * 0.07),
+          new THREE.MeshStandardMaterial({ color: bookCols[b3 % 4], roughness: 0.85 })
+        );
+        bk.position.set(-w / 2 + 0.15 + b3 * (w - 0.3) / 3, shelfY + 0.03 + bh / 2, 0);
+        bk.castShadow = true;
+        g2.add(bk);
+      }
+    }
+    return g2;
+  }
+  function makeBench(w) {
+    var g2 = new THREE.Group();
+    var seat = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, 0.4), matMidWood);
+    seat.position.y = 0.42; seat.castShadow = true; seat.receiveShadow = true;
+    g2.add(seat);
+    for (var lx2 = -1; lx2 <= 1; lx2 += 2) {
+      var leg2 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.42, 0.32), matDarkWood);
+      leg2.position.set(lx2 * (w / 2 - 0.1), 0.21, 0);
+      leg2.castShadow = true;
+      g2.add(leg2);
+    }
+    return g2;
+  }
+  function makeStack() {
+    var g2 = new THREE.Group();
+    var n = 2 + Math.floor(rnd() * 2);
+    for (var i3 = 0; i3 < n; i3++) {
+      var sz = 0.46 - i3 * 0.05;
+      var bx2 = new THREE.Mesh(
+        new THREE.BoxGeometry(sz, sz * 0.78, sz),
+        new THREE.MeshStandardMaterial({ color: i3 % 2 ? 0x33240f : 0x2a1d10, roughness: 0.92 })
+      );
+      bx2.position.set((rnd() - 0.5) * 0.07, sz * 0.39 + i3 * sz * 0.78, (rnd() - 0.5) * 0.07);
+      bx2.rotation.y = (rnd() - 0.5) * 0.5;
+      bx2.castShadow = true; bx2.receiveShadow = true;
+      g2.add(bx2);
+    }
+    return g2;
+  }
+  function makeCounter(w) {
+    var g2 = new THREE.Group();
+    var body = new THREE.Mesh(new THREE.BoxGeometry(w, 0.76, 0.56), matDarkWood);
+    body.position.y = 0.38; body.castShadow = true; body.receiveShadow = true;
+    var top2 = new THREE.Mesh(new THREE.BoxGeometry(w + 0.05, 0.07, 0.62), matMidWood);
+    top2.position.y = 0.79; top2.castShadow = true;
+    g2.add(body, top2);
+    for (var p3 = 0; p3 < 2; p3++) {
+      var pot2 = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.07, 0.13, 8), matIron);
+      pot2.position.set(-w / 3 + p3 * (w * 0.62), 0.89, 0);
+      pot2.castShadow = true;
+      g2.add(pot2);
+    }
+    return g2;
+  }
+  function makeRack() {
+    var g2 = new THREE.Group();
+    var beam = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.06, 0.08), matDarkWood);
+    beam.position.y = 0.94; beam.castShadow = true;
+    g2.add(beam);
+    for (var p4 = -1; p4 <= 1; p4 += 2) {
+      var post = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.98, 0.07), matDarkWood);
+      post.position.set(p4 * 0.42, 0.49, 0);
+      post.castShadow = true;
+      g2.add(post);
+    }
+    for (var sp2 = 0; sp2 < 3; sp2++) {
+      var spear = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.92, 5), matMidWood);
+      spear.position.set(-0.26 + sp2 * 0.26, 0.52, 0.02);
+      spear.rotation.z = 0.05 * (sp2 - 1);
+      g2.add(spear);
+      var tip = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.1, 5), matIron);
+      tip.position.set(-0.26 + sp2 * 0.26 + 0.02 * (sp2 - 1), 1.02, 0.02);
+      g2.add(tip);
+    }
+    return g2;
+  }
+  function makeStrongbox() {
+    var g2 = new THREE.Group();
+    var box = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.42, 0.42), matDarkWood);
+    box.position.y = 0.21; box.castShadow = true; box.receiveShadow = true;
+    g2.add(box);
+    for (var b4 = 0; b4 < 2; b4++) {
+      var strap = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.06, 0.05), matIron);
+      strap.position.set(0, 0.21, b4 ? 0.16 : -0.16);
+      g2.add(strap);
+    }
+    return g2;
+  }
+
+  var furnitureSpots = openFree.filter(function (c) {
+    if (!touchesWall(c)) return false;
+    if (used[c[0] + ',' + c[1]]) return false;
+    var clear = 0;
+    for (var oy2 = -1; oy2 <= 1; oy2++) for (var ox2 = -1; ox2 <= 1; ox2++) {
+      if (!used[(c[0] + ox2) + ',' + (c[1] + oy2)]) clear++;
+    }
+    if (clear < 9) return false;
+    return rnd() < 0.55;
+  }).slice(0, 4);
+
+  for (var fsi = 0; fsi < furnitureSpots.length; fsi++) {
+    var fc = furnitureSpots[fsi], sd = wallSide(fc);
+    var piece = null;
+    if (roomKind === 0) piece = rnd() < 0.55 ? makeStack() : makeShelf(0.86, 0.92, 0.3, false);
+    else if (roomKind === 1) piece = rnd() < 0.4 ? makeBench(0.9) : (rnd() < 0.5 ? makeRack() : makeTable(0.7, 0.44, 0.55));
+    else if (roomKind === 2) piece = rnd() < 0.5 ? makeCounter(0.92) : makeTable(0.66, 0.42, 0.52);
+    else piece = rnd() < 0.55 ? makeShelf(0.86, 0.98, 0.3, true) : (rnd() < 0.5 ? makeTable(0.72, 0.45, 0.52) : makeStrongbox());
+    var px3 = fc[0] + 0.5, pz3 = fc[1] + 0.5;
+    if (sd === 0) { pz3 -= 0.34; piece.rotation.y = 0; }
+    else if (sd === 1) { pz3 += 0.34; piece.rotation.y = Math.PI; }
+    else if (sd === 2) { px3 -= 0.34; piece.rotation.y = Math.PI / 2; }
+    else { px3 += 0.34; piece.rotation.y = -Math.PI / 2; }
+    piece.position.set(px3, 0, pz3);
+    root.add(piece);
+  }
+
+  /* scattered floor debris so the stone is not uniform */
+  var debrisSpots = openFree.filter(function (c) { return !used[c[0] + ',' + c[1]] && rnd() < 0.22; }).slice(0, 14);
+  if (debrisSpots.length) {
+    var dm = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.12, 0.03, 0.06),
+      new THREE.MeshStandardMaterial({ color: 0x3a2d1e, roughness: 0.95 }),
+      debrisSpots.length
+    );
+    dm.receiveShadow = true;
+    for (var di = 0; di < debrisSpots.length; di++) {
+      dummy.position.set(debrisSpots[di][0] + 0.2 + rnd() * 0.6, 0.013, debrisSpots[di][1] + 0.2 + rnd() * 0.6);
+      dummy.rotation.set(0, rnd() * 3.14, 0);
+      dummy.scale.set(0.7 + rnd() * 0.9, 1, 0.7 + rnd() * 0.6);
+      dummy.updateMatrix();
+      dm.setMatrixAt(di, dummy.matrix);
+    }
+    dummy.scale.set(1, 1, 1);
+    root.add(dm);
+  }
+
   /* wall torches: flame, warm point light, light pool on the floor */
   var interior = openNearWall.filter(function (c) {
     return c[0] >= 2 && c[1] >= 2 && c[0] <= lv.w - 3 && c[1] <= lv.h - 3;
@@ -6271,7 +6666,7 @@ function buildWorld(lv) {
     return db - da;
   });
   var torchSpots = [];
-  for (var si2 = 0; si2 < interior.length && torchSpots.length < 4; si2++) {
+  for (var si2 = 0; si2 < interior.length && torchSpots.length < 3; si2++) {
     var cand = interior[si2];
     var tooClose = false;
     for (var tj = 0; tj < torchSpots.length; tj++) {
@@ -6288,7 +6683,7 @@ function buildWorld(lv) {
     else if (isWall(tx + 1, ty)) px += 0.34;
     else if (isWall(tx, ty - 1)) pz -= 0.34;
     else if (isWall(tx, ty + 1)) pz += 0.34;
-    var pl = new THREE.PointLight(0xffa552, 2.8, 7.0, 2);
+    var pl = new THREE.PointLight(0xffa552, 1.5, 7.0, 2);
     pl.position.set(px, 1.25, pz);
     root.add(pl);
     var pole = new THREE.Mesh(
@@ -6327,14 +6722,66 @@ function buildWorld(lv) {
     var pool = new THREE.Mesh(
       new THREE.PlaneGeometry(5.0, 5.0),
       new THREE.MeshBasicMaterial({
-        map: W.glowTex, transparent: true, opacity: 0.4, depthWrite: false,
+        map: W.glowTex, transparent: true, opacity: 0.3, depthWrite: false,
         blending: THREE.AdditiveBlending, toneMapped: false
       })
     );
     pool.rotation.x = -Math.PI / 2;
-    pool.position.set(px, 0.012, pz);
+    pool.position.set(px, 0.016, pz);
     root.add(pool);
     W.lampPools.push(pool);
+  }
+
+  /* wall sconces: the light has a source you can see, mounted on the wall */
+  var sconceSpots = [];
+  for (var ssi = 0; ssi < openNearWall.length && sconceSpots.length < 2; ssi++) {
+    var cand2 = openNearWall[ssi];
+    if (used[cand2[0] + ',' + cand2[1]]) continue;
+    var farEnough = true;
+    for (var ssj = 0; ssj < sconceSpots.length; ssj++) {
+      if (Math.abs(sconceSpots[ssj][0] - cand2[0]) + Math.abs(sconceSpots[ssj][1] - cand2[1]) < 4) farEnough = false;
+    }
+    if (farEnough) sconceSpots.push(cand2);
+  }
+  for (var ss = 0; ss < sconceSpots.length; ss++) {
+    var scc = sconceSpots[ss], ssd = wallSide(scc);
+    var sxx = scc[0] + 0.5, szz = scc[1] + 0.5;
+    if (ssd === 0) szz -= 0.46; else if (ssd === 1) szz += 0.46; else if (ssd === 2) sxx -= 0.46; else sxx += 0.46;
+    var bracket = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 0.17), matIron);
+    bracket.position.set(sxx, 0.9, szz);
+    if (ssd === 2 || ssd === 3) bracket.rotation.y = Math.PI / 2;
+    root.add(bracket);
+    var cup3 = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.055, 0.12, 7), matIron);
+    cup3.position.set(sxx, 1.0, szz);
+    root.add(cup3);
+    var fl3 = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.28, 7), new THREE.MeshBasicMaterial({ color: 0xffb457, toneMapped: false }));
+    fl3.position.set(sxx, 1.16, szz);
+    root.add(fl3);
+    var fc3 = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.16, 6), new THREE.MeshBasicMaterial({ color: 0xfff2cc, toneMapped: false }));
+    fc3.position.set(sxx, 1.14, szz);
+    root.add(fc3);
+    W.flames.push({ mesh: fl3, core: fc3, base: 1.16, seed: 9 + ss });
+    var pl3 = new THREE.PointLight(0xffa552, 1.15, 6.4, 2);
+    pl3.position.set(sxx, 1.16, szz);
+    root.add(pl3);
+    var halo3 = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: W.glowTex, color: 0xffb968, transparent: true, opacity: 0.62,
+      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+    }));
+    halo3.scale.set(0.95, 0.95, 1);
+    halo3.position.set(sxx, 1.18, szz);
+    root.add(halo3);
+    var pool3 = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.6, 3.6),
+      new THREE.MeshBasicMaterial({
+        map: W.glowTex, transparent: true, opacity: 0.2, depthWrite: false,
+        blending: THREE.AdditiveBlending, toneMapped: false
+      })
+    );
+    pool3.rotation.x = -Math.PI / 2;
+    pool3.position.set(sxx, 0.016, szz);
+    root.add(pool3);
+    W.lampPools.push(pool3);
   }
 
   /* exit chest */
@@ -6405,7 +6852,7 @@ function buildWorld(lv) {
       blending: THREE.AdditiveBlending
     });
     var mesh = new THREE.Mesh(geo, mat);
-    mesh.position.y = 0.016;
+    mesh.position.y = 0.026;
     mesh.frustumCulled = false;
     root.add(mesh);
     W.cones.push(mesh);
