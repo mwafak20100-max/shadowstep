@@ -5941,141 +5941,99 @@ function rugTexture(seed) {
   return t;
 }
 
-/* ---------------- characters ---------------- */
-function makeCharacter(pal) {
+/* ---------------- characters (Kenney "Mini Characters", CC0) ---------------- */
+var MODELS = {};
+var MODEL_KINDS = ['assassin', 'guard', 'guard2', 'captain'];
+var CHAR_H = 1.34;          // world height of a character
+var MODEL_YAW = Math.PI;    // model forward is +Z; our convention is -Z
+
+function loadModels(done) {
+  if (!THREE.GLTFLoader) { done(); return; }
+  var loader = new THREE.GLTFLoader();
+  var left = MODEL_KINDS.length;
+  function one() { if (--left === 0) done(); }
+  MODEL_KINDS.forEach(function (k) {
+    loader.load('models/' + k + '.glb', function (gltf) {
+      MODELS[k] = gltf;
+      one();
+    }, undefined, function (e) {
+      console.warn('model failed', k, e && e.message);
+      one();
+    });
+  });
+}
+
+function makeCharacter(kind) {
   var g = new THREE.Group();
-  g.scale.setScalar(1.22);
-  var mSkin = new THREE.MeshStandardMaterial({ color: pal.skin, roughness: 0.8, flatShading: true });
-  var mBody = new THREE.MeshStandardMaterial({ color: pal.body, roughness: 0.85, flatShading: true });
-  var mBody2 = new THREE.MeshStandardMaterial({ color: pal.body2, roughness: 0.9, flatShading: true });
-  var mHat = new THREE.MeshStandardMaterial({ color: pal.hat, roughness: 0.7, flatShading: true });
-  var mTrim = new THREE.MeshStandardMaterial({ color: pal.trim, roughness: 0.42, metalness: 0.45 });
-  var mDark = new THREE.MeshStandardMaterial({ color: 0x11141a, roughness: 0.85 });
-  var mEye = new THREE.MeshBasicMaterial({ color: pal.hood ? 0x9fe4ff : 0xffd8a0, toneMapped: false });
+  var src = MODELS[kind] || MODELS.guard;
+  var ud = { kind: kind, mixer: null, actions: {}, current: null, lastStrike: null, lx: 0, ly: 0 };
+  g.userData = ud;
+  if (!src) return g;
 
-  /* legs: tapered, with boots */
-  function leg(sx) {
-    var pivot = new THREE.Group();
-    pivot.position.set(sx * 0.1, 0.42, 0);
-    var thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.072, 0.34, 6), mBody2);
-    thigh.position.y = -0.17;
-    thigh.castShadow = true;
-    var boot = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.1, 0.2), mDark);
-    boot.position.set(0, -0.37, 0.03);
-    pivot.add(thigh, boot);
-    return pivot;
+  var model = THREE.SkeletonUtils.clone(src.scene);
+  var box = new THREE.Box3().setFromObject(model);
+  var h = (box.max.y - box.min.y) || 1;
+  model.scale.setScalar(CHAR_H / h);
+  model.rotation.y = MODEL_YAW;
+  model.updateMatrixWorld(true);
+  box.setFromObject(model);
+  model.position.y = -box.min.y;
+  model.traverse(function (o) {
+    if (o.isMesh || o.isSkinnedMesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+      o.frustumCulled = false;
+      if (o.material) {
+        o.material = o.material.clone();
+        o.material.roughness = 0.88;
+        o.material.metalness = 0.0;
+        if (kind === 'assassin') o.material.color.setHex(0x5b6474);
+      }
+    }
+  });
+  g.add(model);
+  ud.model = model;
+
+  var mixer = new THREE.AnimationMixer(model);
+  (src.animations || []).forEach(function (clip) {
+    var a = mixer.clipAction(clip);
+    actions_setup(a, clip.name);
+    ud.actions[clip.name] = a;
+  });
+  function actions_setup(a, name) {
+    if (name === 'die' || name === 'attack-melee-right' || name === 'attack-kick-right') {
+      a.setLoop(THREE.LoopOnce, 1);
+      a.clampWhenFinished = true;
+    }
   }
-  var legL = leg(-1), legR = leg(1);
-  g.add(legL, legR);
+  ud.mixer = mixer;
 
-  /* hips + torso */
-  var hips = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.16, 0.22), mBody2);
-  hips.position.y = 0.44;
-  g.add(hips);
-  var torso = new THREE.Mesh(new THREE.CylinderGeometry(0.172, 0.222, 0.42, 8), mBody);
-  torso.position.y = 0.7;
-  torso.castShadow = true;
-  g.add(torso);
-  var belt = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.06, 0.25), mTrim);
-  belt.position.y = 0.49;
-  g.add(belt);
-  var buckle = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.07, 0.02), mTrim);
-  buckle.position.set(0, 0.49, -0.13);
-  g.add(buckle);
-
-  /* shoulders + arms */
-  var shoulderGeo = new THREE.SphereGeometry(0.1, 8, 6);
-  var shL = new THREE.Mesh(shoulderGeo, mBody2);
-  shL.position.set(-0.235, 0.87, 0);
-  var shR = new THREE.Mesh(shoulderGeo, mBody2);
-  shR.position.set(0.235, 0.87, 0);
-  g.add(shL, shR);
-
-  function arm(sx) {
-    var pivot = new THREE.Group();
-    pivot.position.set(sx * 0.25, 0.85, 0);
-    var armMat = pal.hood ? mHat : mBody;
-    var upper = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.055, 0.26, 6), armMat);
-    upper.position.y = -0.13;
-    upper.castShadow = true;
-    var fore = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.048, 0.22, 6), armMat);
-    fore.position.y = -0.36;
-    var hand = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), mSkin);
-    hand.position.y = -0.48;
-    pivot.add(upper, fore, hand);
-    return pivot;
-  }
-  var armL = arm(-1), armR = arm(1);
-  g.add(armL, armR);
-
-  /* head */
-  var head = new THREE.Mesh(new THREE.SphereGeometry(0.145, 14, 12), mSkin);
-  head.position.y = 1.02;
-  head.scale.set(1, 1.05, 0.96);
-  head.castShadow = true;
-  g.add(head);
-  var face = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.11, 0.03), pal.hood ? mDark : mSkin);
-  face.position.set(0, 1.0, -0.135);
-  g.add(face);
-  var eyeGeo = new THREE.BoxGeometry(0.036, 0.02, 0.02);
-  var eyeL = new THREE.Mesh(eyeGeo, mEye);
-  eyeL.position.set(-0.043, 1.03, -0.152);
-  var eyeR = new THREE.Mesh(eyeGeo, mEye);
-  eyeR.position.set(0.043, 1.03, -0.152);
-  g.add(eyeL, eyeR);
-
-  if (pal.hood) {
-    /* hood: shell over the skull, peak at the back, cowl on the shoulders */
-    var hood = new THREE.Mesh(new THREE.SphereGeometry(0.178, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.58), mHat);
-    hood.position.y = 1.03;
-    hood.rotation.x = -0.2;
-    hood.castShadow = true;
-    g.add(hood);
-    var peak = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.22, 7), mHat);
-    peak.position.set(0, 1.1, 0.13);
-    peak.rotation.x = Math.PI * 0.42;
-    g.add(peak);
-    var cowl = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.23, 0.16, 10), mHat);
-    cowl.position.y = 0.9;
-    cowl.castShadow = true;
-    g.add(cowl);
-  } else {
-    /* guard: cap with a brim, chin strap */
-    var cap = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.16, 0.1, 10), mHat);
-    cap.position.y = 1.13;
-    cap.castShadow = true;
-    g.add(cap);
-    var brim = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.03, 0.13), mHat);
-    brim.position.set(0, 1.1, -0.13);
-    g.add(brim);
-    var strap = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.02, 0.02), mDark);
-    strap.position.set(0, 0.97, -0.145);
-    g.add(strap);
-    /* shoulder pads + chest badge */
-    var padGeo = new THREE.BoxGeometry(0.13, 0.06, 0.16);
-    var padL = new THREE.Mesh(padGeo, mTrim);
-    padL.position.set(-0.19, 0.9, 0);
-    var padR = new THREE.Mesh(padGeo, mTrim);
-    padR.position.set(0.19, 0.9, 0);
-    g.add(padL, padR);
-    var badge = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 5), mEye);
-    badge.position.set(0.09, 0.8, -0.2);
-    g.add(badge);
-  }
-
-  /* soft contact shadow so the silhouette sits on the floor */
+  /* soft contact shadow so the model sits on the floor */
   if (!W.blobTex) W.blobTex = shadowBlobTexture();
   var blob = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.85, 0.85),
-    new THREE.MeshBasicMaterial({ map: W.blobTex, transparent: true, depthWrite: false, opacity: 0.85 })
+    new THREE.PlaneGeometry(0.95, 0.95),
+    new THREE.MeshBasicMaterial({ map: W.blobTex, transparent: true, depthWrite: false, opacity: 0.8 })
   );
   blob.rotation.x = -Math.PI / 2;
   blob.position.y = 0.014;
   blob.renderOrder = 1;
   g.add(blob);
-
-  g.userData = { legL: legL, legR: legR, armL: armL, armR: armR, torso: torso, head: head, blob: blob, pal: pal };
+  ud.blob = blob;
   return g;
+}
+
+function playAction(ch, name, fade) {
+  var ud = ch.userData;
+  if (!ud.actions || !ud.actions[name]) return;
+  if (ud.current === name) return;
+  var prev = ud.current ? ud.actions[ud.current] : null;
+  var next = ud.actions[name];
+  if (prev) prev.fadeOut(fade || 0.16);
+  next.reset();
+  next.fadeIn(fade || 0.16);
+  next.setEffectiveWeight(1);
+  next.play();
+  ud.current = name;
 }
 
 function dimHex(hex, k) {
@@ -6083,15 +6041,12 @@ function dimHex(hex, k) {
   c.multiplyScalar(k);
   return c.getHex();
 }
-function playerPalette() {
-  var sk = SKINS[save.skin] || SKINS[0];
-  return { skin: 0xd9a97e, body: sk.body, body2: sk.accent, hat: sk.hood, trim: dimHex(sk.trim, 0.5), hood: true };
+function playerKind() {
+  return 'assassin';
 }
-function guardPalette(g) {
-  if (g.type === 'commander') {
-    return { skin: 0xd9a97e, body: 0x8f3640, body2: 0x55202a, hat: 0x2a1013, trim: 0xd8b25a, hood: false };
-  }
-  return { skin: 0xd9a97e, body: 0x4e6488, body2: 0x2b3850, hat: 0x161d29, trim: 0x8fa3bd, hood: false };
+function guardKind(g, i) {
+  if (g.type === 'commander') return 'captain';
+  return (i % 2 === 0) ? 'guard' : 'guard2';
 }
 
 /* ---------------- world build ---------------- */
@@ -6421,10 +6376,10 @@ function buildWorld(lv) {
   }
 
   /* characters */
-  W.player = makeCharacter(playerPalette());
+  W.player = makeCharacter(playerKind());
   root.add(W.player);
   for (var gi = 0; gi < lv.guards.length; gi++) {
-    var gc = makeCharacter(guardPalette(lv.guards[gi]));
+    var gc = makeCharacter(guardKind(lv.guards[gi], gi));
     root.add(gc);
     W.guards.push(gc);
   }
@@ -6487,26 +6442,40 @@ function faceAngle(a) {
   return Math.atan2(-Math.cos(a), -Math.sin(a));
 }
 
-function syncCharacter(ch, x, y, ang, walk, opts) {
+function syncCharacter(ch, x, y, ang, opts) {
   opts = opts || {};
   var ud = ch.userData;
   ch.position.set(x * U, 0, y * U);
   ch.rotation.y = faceAngle(ang);
-  var s = Math.sin(walk), c = Math.cos(walk);
-  ud.legL.rotation.x = s * 0.62;
-  ud.legR.rotation.x = -s * 0.62;
-  ud.armL.rotation.x = -s * 0.5;
-  ud.armR.rotation.x = s * 0.5 + (opts.punch ? -opts.punch * 2.2 : 0);
-  ud.armL.rotation.z = 0.06;
-  ud.armR.rotation.z = -0.06;
-  ch.position.y = Math.abs(c) * 0.014;
-  if (ud.blob) {
-    ud.blob.position.y = 0.014 - Math.abs(c) * 0.014;
-    var bs = 1 - Math.abs(c) * 0.05;
-    ud.blob.scale.set(bs, bs, 1);
+  var moved = (Math.abs(x - ud.lx) + Math.abs(y - ud.ly)) > 0.04;
+  ud.lx = x; ud.ly = y;
+
+  if (opts.down) {
+    playAction(ch, 'die', 0.1);
+  } else if (opts.strike && opts.strike !== ud.lastStrike) {
+    ud.lastStrike = opts.strike;
+    var a = ud.actions['attack-melee-right'];
+    if (a) {
+      var prev = ud.current ? ud.actions[ud.current] : null;
+      if (prev && prev !== a) prev.fadeOut(0.08);
+      a.reset();
+      a.setEffectiveWeight(1);
+      a.fadeIn(0.08);
+      a.play();
+      ud.current = 'attack-melee-right';
+    }
+  } else if (opts.strike) {
+    /* mid-strike, let the clip run */
+  } else if (moved) {
+    playAction(ch, opts.run ? 'sprint' : 'walk', 0.18);
+  } else {
+    playAction(ch, 'idle', 0.22);
   }
-  if (opts.lean) ch.rotation.x = opts.lean;
-  else ch.rotation.x = 0;
+  if (ud.mixer) ud.mixer.update(1 / 60);
+  if (ud.blob) {
+    var sc = opts.down ? 1.25 : 1;
+    ud.blob.scale.set(sc, sc, 1);
+  }
 }
 
 function syncWorld(dt) {
@@ -6516,34 +6485,15 @@ function syncWorld(dt) {
   /* player */
   var p = game.player;
   if (p && W.player) {
-    var punch = 0;
-    if (p.strike) {
-      var k = clamp(p.strike.t / 0.16, 0, 1);
-      punch = k < 0.5 ? easeOut(k / 0.5) : 1 - (k - 0.5) / 0.5;
-    }
-    syncCharacter(W.player, p.x, p.y, p.ang, p.moving ? p.walkT : 0, { punch: punch });
+    syncCharacter(W.player, p.x, p.y, p.ang, { strike: p.strike || null, run: false });
     W.player.visible = !(p.invuln > 0 && Math.floor(p.invuln * 14) % 2 === 0);
-    if (p.hurtT > 0) W.player.position.y += p.hurtT * 0.02;
   }
 
   /* guards */
   for (var i = 0; i < lv.guards.length; i++) {
     var g = lv.guards[i], ch = W.guards[i];
     if (!ch) continue;
-    if (g.down) {
-      var settle = Math.min(1, (g.downT || 0) * 3.2);
-      ch.position.set(g.x * U, 0.13 * settle, g.y * U);
-      ch.rotation.set(0, faceAngle(g.ang), 0);
-      ch.rotation.z = Math.PI * 0.5 * settle;
-      ch.rotation.x = 0.1 * settle;
-      ch.userData.legL.rotation.x = 0.35;
-      ch.userData.legR.rotation.x = -0.25;
-      ch.userData.armL.rotation.x = 0.9;
-      ch.userData.armR.rotation.x = -0.7;
-      if (ch.userData.blob) ch.userData.blob.rotation.z = -Math.PI * 0.5 * settle;
-    } else {
-      syncCharacter(ch, g.x, g.y, g.ang, g.walkT || 0, {});
-    }
+    syncCharacter(ch, g.x, g.y, g.ang, { down: !!g.down, run: g.state === 'chase' });
   }
 
   /* cones */
@@ -7038,13 +6988,19 @@ function boot() {
   updateMenuBlurb();
   requestAnimationFrame(frame);
 
+  var modelsReady = false, pokiReady = false, started = false;
+  function maybeStart() {
+    if (started || !modelsReady || !pokiReady) return;
+    started = true;
+    game.state = 'menu';
+    show('scrMenu');
+    Poki.loadingFinished();
+  }
+  loadModels(function () { modelsReady = true; maybeStart(); });
   Poki.init(function () {
     if (loadBar) loadBar.style.width = '100%';
-    setTimeout(function () {
-      game.state = 'menu';
-      show('scrMenu');
-      Poki.loadingFinished();
-    }, 260);
+    pokiReady = true;
+    setTimeout(maybeStart, 200);
   });
 }
 
