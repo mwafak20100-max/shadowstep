@@ -4881,6 +4881,7 @@ var view = { w: 1, h: 1, dpr: 1 };
 var CAM_UP = 8.8, CAM_BACK = 6.7;
 var CAM_UP_BASE = 8.8, CAM_BACK_BASE = 6.7;
 var camFit = 1;
+var camSpanX = 0;      /* how much of the room's long axis fits on screen in portrait */
 var camLook = null, camPos = null;
 var _ray = new THREE.Raycaster();
 var _plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -4951,14 +4952,18 @@ function resize() {
    screen it turns a quarter turn so the room's long side runs up the screen */
 var camPortrait = false;
 
-function camRig(s) {
+function camRig(s, tx, tz) {
   var lv = game.level;
   var cx = lv ? lv.w / 2 : 0, cz = lv ? lv.h / 2 : 0;
+  var px = (tx === undefined || tx === null) ? cx : tx;
+  var pz = (tz === undefined || tz === null) ? cz : tz;
   var up = CAM_UP_BASE * s, back = CAM_BACK_BASE * s;
   if (camPortrait) {
-    return { pos: new THREE.Vector3(cx - back, up, cz), look: new THREE.Vector3(cx, 0, cz) };
+    /* quarter turn: the room's long side runs up the screen and the camera
+       slides along it with the player */
+    return { pos: new THREE.Vector3(px - back, up, pz), look: new THREE.Vector3(px, 0, pz) };
   }
-  return { pos: new THREE.Vector3(cx, up, cz + back), look: new THREE.Vector3(cx, 0, cz) };
+  return { pos: new THREE.Vector3(px, up, pz + back), look: new THREE.Vector3(px, 0, pz) };
 }
 
 /* pull the camera back until the whole room, walls included, fills the frame */
@@ -4967,9 +4972,13 @@ function fitCameraToRoom() {
   if (!lv || !camera) return;
   camPortrait = camera.aspect < 0.95;
   var pts = [];
-  var xs = [0, lv.w], zs = [0, lv.h];
-  for (var i = 0; i < 2; i++) {
-    for (var j = 0; j < 2; j++) {
+  /* in portrait only the room's short axis has to fit the width; the long
+     axis is allowed to run off the top and bottom, because the camera
+     follows the player along it */
+  var xs = camPortrait ? [lv.w / 2] : [0, lv.w];
+  var zs = [0, lv.h];
+  for (var i = 0; i < xs.length; i++) {
+    for (var j = 0; j < zs.length; j++) {
       pts.push([xs[i], 0, zs[j]]);
       pts.push([xs[i], 1.16, zs[j]]);
     }
@@ -4993,6 +5002,18 @@ function fitCameraToRoom() {
   camFit = hi;
   CAM_UP = CAM_UP_BASE * camFit;
   CAM_BACK = CAM_BACK_BASE * camFit;
+  camSpanX = 0;
+  if (camPortrait) {
+    /* how many tiles of the long axis are visible, so the follow can clamp */
+    rig = camRig(camFit);
+    camera.position.copy(rig.pos);
+    camera.lookAt(rig.look);
+    camera.updateMatrixWorld();
+    var a0 = new THREE.Vector3(lv.w / 2, 0, lv.h / 2).project(camera);
+    var a1 = new THREE.Vector3(lv.w / 2 + 1, 0, lv.h / 2).project(camera);
+    var pxPerTile = Math.abs(a1.y - a0.y) * view.h * 0.5;
+    if (pxPerTile > 0.01) camSpanX = view.h / pxPerTile;
+  }
   if (scene.fog) {
     scene.fog.near = 15 * camFit;
     scene.fog.far = 27 * camFit;
@@ -5006,8 +5027,15 @@ function updateCamera(instant) {
   if (lv) {
     tx = lv.w / 2;
     tz = lv.h / 2;
+    if (camPortrait && camSpanX > 0) {
+      var half = camSpanX / 2;
+      var want = game.player ? game.player.x / TILE : tx;
+      var lo = Math.min(half, lv.w / 2);
+      var hi = Math.max(lv.w - half, lv.w / 2);
+      tx = clamp(want, lo, hi);
+    }
   }
-  var rig = camRig(camFit);
+  var rig = camRig(camFit, tx, tz);
   var wantLook = rig.look.clone();
   var wantPos = rig.pos.clone();
   if (instant || !camLook) {
@@ -6952,16 +6980,25 @@ function syncWorld(dt) {
     var pos = mesh.geometry.attributes.position;
     var seg = 26, half = gd.fov / 2;
     pos.setXYZ(0, gd.x * U, 0, gd.y * U);
+    /* a vision cone has to stop at the wall, not run through it: step in
+       small increments, stop a little short of the first solid tile, and
+       clamp the far end inside the room so nothing spills outside */
+    var inset = TILE * 0.18;
     for (var r = 0; r <= seg; r++) {
       var a = gd.ang - half + (gd.fov * r / seg);
-      var reach = gd.range, step = TILE * 0.45, d = 0;
+      var reach = gd.range, step = TILE * 0.2, d = 0, hit = false;
       while (d < reach) {
-        d += step;
-        var px = gd.x + Math.cos(a) * d, py = gd.y + Math.sin(a) * d;
-        if (solidTile(Math.floor(px / TILE), Math.floor(py / TILE))) { d -= step * 0.55; break; }
+        var nx = d + step;
+        var px = gd.x + Math.cos(a) * nx, py = gd.y + Math.sin(a) * nx;
+        if (solidTile(Math.floor(px / TILE), Math.floor(py / TILE))) { hit = true; break; }
+        d = nx;
       }
-      if (d > reach) d = reach;
-      pos.setXYZ(r + 1, (gd.x + Math.cos(a) * d) * U, 0, (gd.y + Math.sin(a) * d) * U);
+      if (!hit && d > reach) d = reach;
+      if (d > 0) d = Math.max(0, d - inset);
+      var ex = gd.x + Math.cos(a) * d, ey = gd.y + Math.sin(a) * d;
+      ex = Math.min(Math.max(ex, TILE * 0.1), (lv.w - 0.1) * TILE);
+      ey = Math.min(Math.max(ey, TILE * 0.1), (lv.h - 0.1) * TILE);
+      pos.setXYZ(r + 1, ex * U, 0, ey * U);
     }
     pos.needsUpdate = true;
     var hot = gd.state === 'chase';
