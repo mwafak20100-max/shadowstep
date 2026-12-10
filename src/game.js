@@ -1376,7 +1376,7 @@ function rugTexture(seed) {
 
 /* ---------------- characters (Kenney "Mini Characters", CC0) ---------------- */
 var MODELS = {};
-var MODEL_KINDS = ['assassin', 'guard', 'guard2', 'captain', 'm-a', 'm-b', 'm-c', 'm-d', 'm-e', 'm-f'];
+var MODEL_KINDS = ['hero'];   /* Quaternius universal-animation humanoid, CC0 */
 var CHAR_H = 1.06;          // world height of a character
 var MODEL_YAW = Math.PI;    // model forward is +Z; our convention is -Z
 
@@ -1398,7 +1398,7 @@ function loadModels(done) {
 
 function makeCharacter(kind) {
   var g = new THREE.Group();
-  var src = MODELS[kind] || MODELS.guard;
+  var src = MODELS.hero;
   var ud = { kind: kind, mixer: null, actions: {}, current: null, lastStrike: null, lx: 0, ly: 0 };
   g.userData = ud;
   if (!src) return g;
@@ -1406,11 +1406,13 @@ function makeCharacter(kind) {
   var model = THREE.SkeletonUtils.clone(src.scene);
   var box = new THREE.Box3().setFromObject(model);
   var h = (box.max.y - box.min.y) || 1;
-  model.scale.setScalar(CHAR_H / h);
+  var S = CHAR_H / h;
+  model.scale.setScalar(S);
   model.rotation.y = MODEL_YAW;
   model.updateMatrixWorld(true);
   box.setFromObject(model);
-  model.position.y = -box.min.y;
+  /* centre the body over the group origin so the dressing sits on it */
+  model.position.set(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
   model.traverse(function (o) {
     if (o.isMesh || o.isSkinnedMesh) {
       o.castShadow = true;
@@ -1418,52 +1420,114 @@ function makeCharacter(kind) {
       o.frustumCulled = false;
       if (o.material) {
         o.material = o.material.clone();
-        o.material.roughness = 0.88;
+        o.material.roughness = 0.92;
         o.material.metalness = 0.0;
+        o.material.flatShading = true;
         if (kind === 'assassin') {
-          /* the pack is a colourful chibi; for the assassin the texture fights the
-             dark cloth read, so drop it and keep the shape as flat dark cloth */
-          o.material.map = null;
-          o.material.color.setHex(0x0d1017);
-          o.material.flatShading = true;
-          o.material.needsUpdate = true;
+          o.material.color.setHex(0x282d36);
+        } else if (kind === 'captain') {
+          o.material.color.setHex(0x8d8a76);
+        } else if (kind === 'guard2') {
+          o.material.color.setHex(0xa8a291);
+        } else {
+          o.material.color.setHex(0xbfa878);
         }
+        o.material.needsUpdate = true;
       }
     }
   });
   g.add(model);
   ud.model = model;
 
-  /* the pack has no hooded character, so the assassin gets a dark hood and cloak
-     fitted over the model: the pointed cowl is what makes it read from above */
+  /* ---- silhouette dressing ----
+     Head pieces ride the head bone; body pieces ride the body. The player is a
+     dark silhouette with a thin cool rim so he separates from the dark floor;
+     the guards are pale, bulky and squared off. Local -Z is forward. */
+  var dress = new THREE.Group();
+  var headDress = new THREE.Group();
+  function dm(hex) {
+    return new THREE.MeshStandardMaterial({ color: hex, roughness: 0.96, metalness: 0.0, flatShading: true });
+  }
+  function pbox(parent, w, h2, d, x, y, z, m) {
+    var b = new THREE.Mesh(new THREE.BoxGeometry(w * CHAR_H, h2 * CHAR_H, d * CHAR_H), m);
+    b.position.set(x * CHAR_H, y * CHAR_H, z * CHAR_H);
+    b.castShadow = true; b.receiveShadow = true;
+    parent.add(b);
+    return b;
+  }
+  function dbox(w, h2, d, x, y, z, m) { return pbox(dress, w, h2, d, x, y, z, m); }
+  function hbox(w, h2, d, x, y, z, m) { return pbox(headDress, w, h2, d, x, y, z, m); }
+
   if (kind === 'assassin') {
-    var headY = CHAR_H * 0.80;
-    var cloth = new THREE.MeshStandardMaterial({ color: 0x07090d, roughness: 1.0, flatShading: true });
-    var hood = new THREE.Mesh(new THREE.ConeGeometry(CHAR_H * 0.235, CHAR_H * 0.46, 9), cloth);
-    hood.position.set(0, headY + CHAR_H * 0.10, -CHAR_H * 0.03);
-    hood.rotation.x = -0.10;
+    var cowlM = dm(0x282d36), shM = dm(0x1d2129);
+    var hood = new THREE.Mesh(new THREE.SphereGeometry(CHAR_H * 0.118, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.62), cowlM);
+    hood.position.set(0, CHAR_H * 0.925, 0);
     hood.castShadow = true;
-    var cowl = new THREE.Mesh(new THREE.CylinderGeometry(CHAR_H * 0.235, CHAR_H * 0.20, CHAR_H * 0.20, 9), cloth);
-    cowl.position.y = headY - CHAR_H * 0.06;
-    cowl.castShadow = true;
-    var cloak = new THREE.Mesh(new THREE.ConeGeometry(CHAR_H * 0.34, CHAR_H * 0.46, 9, 1, true), cloth);
-    cloak.position.y = CHAR_H * 0.52;
-    cloak.material.side = THREE.DoubleSide;
-    cloak.castShadow = true;
-    var hoodGrp = new THREE.Group();
-    hoodGrp.add(hood, cowl, cloak);
-    g.add(hoodGrp);
-    ud.hoodGrp = hoodGrp;
+    headDress.add(hood);
+    var peak = new THREE.Mesh(new THREE.ConeGeometry(CHAR_H * 0.10, CHAR_H * 0.155, 6), cowlM);
+    peak.position.set(0, CHAR_H * 0.978, -CHAR_H * 0.010);
+    peak.rotation.x = -0.24;
+    peak.castShadow = true;
+    headDress.add(peak);
+    /* the face opening: a dark recess with a thin, dim slit inside it */
+    hbox(0.080, 0.062, 0.022, 0, 0.912, -0.086, dm(0x07080b));
+    var slit = new THREE.MeshStandardMaterial({ color: 0x2f8ea6, emissive: 0x2b8ba6, emissiveIntensity: 0.28, roughness: 0.6 });
+    hbox(0.046, 0.011, 0.012, 0, 0.915, -0.097, slit);
+    /* rim light: a thin cool edge on the crown and the shoulder line only */
+    var rimM = new THREE.MeshStandardMaterial({ color: 0x3d7285, emissive: 0x2f7f96, emissiveIntensity: 0.32, roughness: 0.55 });
+    var crown = new THREE.Mesh(new THREE.TorusGeometry(CHAR_H * 0.088, CHAR_H * 0.006, 4, 12), rimM);
+    crown.position.set(0, CHAR_H * 0.972, -CHAR_H * 0.005);
+    crown.rotation.x = Math.PI / 2;
+    headDress.add(crown);
+    var cape = new THREE.Mesh(new THREE.ConeGeometry(CHAR_H * 0.155, CHAR_H * 0.36, 7, 1, true), dm(0x1a1e25));
+    cape.position.y = CHAR_H * 0.66;
+    cape.material.side = THREE.DoubleSide;
+    cape.castShadow = true;
+    dress.add(cape);
+    dbox(0.13, 0.09, 0.15, -0.115, 0.795, 0, shM);
+    dbox(0.13, 0.09, 0.15, 0.115, 0.795, 0, shM);
+    dbox(0.150, 0.010, 0.010, -0.108, 0.845, -0.030, rimM);
+    dbox(0.150, 0.010, 0.010, 0.108, 0.845, -0.030, rimM);
+  } else {
+    var bodyHex = (kind === 'captain') ? 0x777d5c : ((kind === 'guard2') ? 0x9d9a8b : 0xa8966e);
+    var vestHex = (kind === 'captain') ? 0x5d6446 : ((kind === 'guard2') ? 0x767a72 : 0x6f7a52);
+    var helmHex = (kind === 'captain') ? 0x62684a : ((kind === 'guard2') ? 0x87857a : 0x8d7b55);
+    dbox(0.235, 0.26, 0.17, 0, 0.695, 0, dm(vestHex));
+    dbox(0.145, 0.095, 0.16, -0.135, 0.80, 0, dm(bodyHex));
+    dbox(0.145, 0.095, 0.16, 0.135, 0.80, 0, dm(bodyHex));
+    var helmM = dm(helmHex);
+    var helm = new THREE.Mesh(new THREE.SphereGeometry(CHAR_H * 0.088, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.58), helmM);
+    helm.position.y = CHAR_H * 0.948;
+    helm.castShadow = true;
+    headDress.add(helm);
+    var brim = hbox(0.165, 0.016, 0.090, 0, 0.930, -0.078, helmM);
+    brim.rotation.x = 0.16;
+    dbox(0.13, 0.17, 0.04, 0, 0.695, -0.095, dm(0xd6cfb4));
+  }
+  g.add(dress);
+  ud.hoodGrp = dress;
+  /* head pieces ride the head bone, so the hood and helmet point where he looks */
+  if (headDress.children.length) {
+    g.add(headDress);
+    var headBone = model.getObjectByName('Head') || model.getObjectByName('head');
+    g.updateMatrixWorld(true);
+    if (headBone) headBone.attach(headDress);
+    ud.headDress = headDress;
   }
 
+  /* the pack names its clips its own way; the game asks for these names */
+  var CLIP = {
+    idle: 'Idle_Loop', walk: 'Walk_Loop', sprint: 'Walk_Loop',
+    die: 'Death01', 'attack-melee-right': 'Punch_Jab', hit: 'Hit_Chest'
+  };
   var mixer = new THREE.AnimationMixer(model);
   (src.animations || []).forEach(function (clip) {
     var a = mixer.clipAction(clip);
     actions_setup(a, clip.name);
-    ud.actions[clip.name] = a;
+    for (var k in CLIP) { if (CLIP[k] === clip.name) ud.actions[k] = a; }
   });
   function actions_setup(a, name) {
-    if (name === 'die' || name === 'attack-melee-right' || name === 'attack-kick-right') {
+    if (name === 'die' || name === 'attack-melee-right' || name === 'attack-kick-right' || name === 'Death01' || name === 'Punch_Jab') {
       a.setLoop(THREE.LoopOnce, 1);
       a.clampWhenFinished = true;
     }
