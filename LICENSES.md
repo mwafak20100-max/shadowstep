@@ -1,5 +1,24 @@
 # Third-party assets
 
+## Quaternius "Universal Animation Library" (3D character base)
+
+- Files in this repo: `models/hero.glb` (stored in `assets/` as gzipped base64 and
+  unpacked by `build.js`).
+- Author: Quaternius (quaternius.com)
+- Licence: **CC0 1.0 Universal (public domain)**. Attribution is not required; it is given
+  here anyway, and the game credits Quaternius on the menu.
+- Source: Quaternius "Universal Animation Library", as distributed at
+  https://quaternius.itch.io/universal-animation-library
+- Changes made: five clips of the 120-animation library were kept (`Idle_Loop`,
+  `Walk_Loop`, `Punch_Jab`, `Death01`, `Hit_Chest`), the rest were removed, the mesh was
+  simplified, unused data pruned and the file re-encoded as gzipped base64. The rig and the
+  kept animations are unmodified.
+
+## Kenney "Mini Characters" (retired)
+
+The previous character rig. It is no longer loaded by the game; the files stay in `assets/`
+only so old builds still resolve.
+
 ## Kenney "Mini Characters" (3D characters)
 
 - Files in this repo: `models/assassin.glb`, `models/guard.glb`, `models/guard2.glb`,
