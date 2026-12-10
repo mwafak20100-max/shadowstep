@@ -2278,7 +2278,10 @@ function buildWorld(lv) {
     W.guards.push(gc);
   }
 
-  /* vision cones on the floor: gradient from the guard's feet outward */
+  /* vision cones on the floor. The cone has to read as light falling on the
+     tiles, not as coloured geometry: a pale cool fill that fades to nothing at
+     the far edge, and a soft glow band hugging the boundary instead of a hard
+     outline. Reach and angle are untouched. */
   for (var vi = 0; vi < lv.guards.length; vi++) {
     var seg = 26;
     var geo = new THREE.BufferGeometry();
@@ -2286,15 +2289,14 @@ function buildWorld(lv) {
     var col = new Float32Array((seg + 2) * 3);
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    for (var cs = 0; cs < seg + 2; cs++) {
-      var fade = cs === 0 ? 1 : 0.22;
-      col[cs * 3] = 1; col[cs * 3 + 1] = fade * 0.62; col[cs * 3 + 2] = fade * 0.18;
-    }
+    /* brightest at the guard's feet, black at the far edge so the fill dies out */
+    col[0] = 1; col[1] = 1; col[2] = 1;
+    for (var cs = 1; cs < seg + 2; cs++) { col[cs * 3] = 0; col[cs * 3 + 1] = 0; col[cs * 3 + 2] = 0; }
     var idx = [];
     for (var s = 1; s <= seg; s++) idx.push(0, s, s + 1);
     geo.setIndex(idx);
     var mat = new THREE.MeshBasicMaterial({
-      color: 0xffffff, vertexColors: true, transparent: true, opacity: 0.5,
+      color: 0xcfe9ff, vertexColors: true, transparent: true, opacity: 0.26,
       depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
       blending: THREE.AdditiveBlending
     });
@@ -2302,7 +2304,35 @@ function buildWorld(lv) {
     mesh.position.y = 0.026;
     mesh.frustumCulled = false;
     root.add(mesh);
-    W.cones.push(mesh);
+
+    /* the soft edge: a narrow ribbon along the far boundary, bright on the
+       boundary line and fading inward, so there is a glow rather than an outline */
+    var egeo = new THREE.BufferGeometry();
+    var epos = new Float32Array((seg + 1) * 2 * 3);
+    var ecol = new Float32Array((seg + 1) * 2 * 3);
+    for (var es = 0; es <= seg; es++) {
+      ecol[es * 6] = 1; ecol[es * 6 + 1] = 1; ecol[es * 6 + 2] = 1;
+      ecol[es * 6 + 3] = 0; ecol[es * 6 + 4] = 0; ecol[es * 6 + 5] = 0;
+    }
+    egeo.setAttribute('position', new THREE.BufferAttribute(epos, 3));
+    egeo.setAttribute('color', new THREE.BufferAttribute(ecol, 3));
+    var eidx = [];
+    for (var q = 0; q < seg; q++) {
+      var a0 = q * 2, b0 = q * 2 + 1, a1 = (q + 1) * 2, b1 = (q + 1) * 2 + 1;
+      eidx.push(a0, b0, a1, b0, b1, a1);
+    }
+    egeo.setIndex(eidx);
+    var emat = new THREE.MeshBasicMaterial({
+      color: 0xe6f6ff, vertexColors: true, transparent: true, opacity: 0.42,
+      depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+      blending: THREE.AdditiveBlending
+    });
+    var edge = new THREE.Mesh(egeo, emat);
+    edge.position.y = 0.030;
+    edge.frustumCulled = false;
+    root.add(edge);
+
+    W.cones.push({ fill: mesh, edge: edge });
   }
 
   /* dust motes for atmosphere */
@@ -2393,11 +2423,12 @@ function syncWorld(dt) {
 
   /* cones */
   for (var c = 0; c < lv.guards.length; c++) {
-    var gd = lv.guards[c], mesh = W.cones[c];
-    if (!mesh) continue;
-    if (gd.down) { mesh.visible = false; continue; }
-    mesh.visible = true;
-    var pos = mesh.geometry.attributes.position;
+    var gd = lv.guards[c], pair = W.cones[c];
+    if (!pair) continue;
+    if (gd.down) { pair.fill.visible = false; pair.edge.visible = false; continue; }
+    pair.fill.visible = true; pair.edge.visible = true;
+    var pos = pair.fill.geometry.attributes.position;
+    var epos = pair.edge.geometry.attributes.position;
     var seg = 26, half = gd.fov / 2;
     pos.setXYZ(0, gd.x * U, 0, gd.y * U);
     /* a vision cone has to stop at the wall, not run through it: step in
@@ -2419,11 +2450,19 @@ function syncWorld(dt) {
       ex = Math.min(Math.max(ex, TILE * 0.1), (lv.w - 0.1) * TILE);
       ey = Math.min(Math.max(ey, TILE * 0.1), (lv.h - 0.1) * TILE);
       pos.setXYZ(r + 1, ex * U, 0, ey * U);
+      var band = Math.min(0.30, d * 0.22);
+      var bx = gd.x + Math.cos(a) * Math.max(0, d - band);
+      var by = gd.y + Math.sin(a) * Math.max(0, d - band);
+      epos.setXYZ(r * 2, ex * U, 0, ey * U);
+      epos.setXYZ(r * 2 + 1, bx * U, 0, by * U);
     }
     pos.needsUpdate = true;
+    epos.needsUpdate = true;
     var hot = gd.state === 'chase';
-    mesh.material.color.setHex(hot ? 0xff2a1a : (gd.alert > 0.02 ? 0xff4a18 : 0xff5f1e));
-    mesh.material.opacity = hot ? 0.55 : (0.4 + gd.alert * 0.2);
+    pair.fill.material.color.setHex(hot ? 0xffb9a8 : (gd.alert > 0.02 ? 0xffdcc0 : 0xcfe9ff));
+    pair.fill.material.opacity = hot ? 0.34 : (0.22 + gd.alert * 0.12);
+    pair.edge.material.color.setHex(hot ? 0xffd9cc : 0xe6f6ff);
+    pair.edge.material.opacity = hot ? 0.62 : 0.42;
   }
 
   /* chest */
