@@ -4919,9 +4919,8 @@ function initRenderer() {
   scene.add(dirLight);
   scene.add(dirLight.target);
 
-  playerLight = new THREE.PointLight(0xffc98a, 0.55, 5.2, 2);
-  playerLight.position.set(0, 1.5, 0);
-  scene.add(playerLight);
+  /* no lamp on the player: it washed him out to cream and inverted the
+     silhouette. He is lit by the room like everything else */
 
   scene.add(new THREE.HemisphereLight(0x27354f, 0x070a10, 0.1));
   var rim = new THREE.DirectionalLight(0x6f9cff, 0.2);
@@ -6103,7 +6102,7 @@ function makeCharacter(kind) {
   var h = (box.max.y - box.min.y) || 1;
   var S = CHAR_H / h;
   model.scale.setScalar(S);
-  model.rotation.y = MODEL_YAW;
+  model.rotation.set(0, MODEL_YAW, 0);
   model.updateMatrixWorld(true);
   box.setFromObject(model);
   /* centre the body over the group origin so the dressing sits on it */
@@ -6188,8 +6187,8 @@ function makeCharacter(kind) {
     var vestHex = (kind === 'captain') ? 0x5d6446 : ((kind === 'guard2') ? 0x767a72 : 0x6f7a52);
     var helmHex = (kind === 'captain') ? 0x62684a : ((kind === 'guard2') ? 0x87857a : 0x8d7b55);
     dbox(0.235, 0.26, 0.17, 0, 0.695, 0, dm(vestHex));
-    dbox(0.145, 0.095, 0.16, -0.135, 0.80, 0, dm(bodyHex));
-    dbox(0.145, 0.095, 0.16, 0.135, 0.80, 0, dm(bodyHex));
+    dbox(0.122, 0.118, 0.150, -0.106, 0.792, 0, dm(bodyHex));
+    dbox(0.122, 0.118, 0.150, 0.106, 0.792, 0, dm(bodyHex));
     var helmM = dm(helmHex);
     var helm = new THREE.Mesh(new THREE.SphereGeometry(CHAR_H * 0.088, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.58), helmM);
     helm.position.y = CHAR_H * 0.948;
@@ -6229,6 +6228,18 @@ function makeCharacter(kind) {
   }
   ud.mixer = mixer;
 
+  /* stand him on the floor: the bind pose and the idle clip sit the rig at
+     different heights, so measure the lowest foot with the idle pose applied
+     and drop the model until it touches the tiles */
+  if (ud.actions.idle) { ud.actions.idle.play(); mixer.update(0); }
+  model.updateMatrixWorld(true);
+  var loY = Infinity, _v = new THREE.Vector3();
+  ['foot_l', 'foot_r', 'ball_l', 'ball_r'].forEach(function (bn) {
+    var bone = model.getObjectByName(bn);
+    if (bone) { bone.getWorldPosition(_v); if (_v.y < loY) loY = _v.y; }
+  });
+  if (isFinite(loY)) model.position.y -= loY;
+
   /* soft contact shadow so the model sits on the floor */
   if (!W.blobTex) W.blobTex = shadowBlobTexture();
   var blob = new THREE.Mesh(
@@ -6254,7 +6265,23 @@ function playAction(ch, name, fade) {
   next.fadeIn(fade || 0.16);
   next.setEffectiveWeight(1);
   next.play();
-  ud.current = name;
+  ud.current = name; ud.locoOn = false;
+}
+
+/* Walking at full weight gives a long stride and a heavy forward pitch that
+   reads as a lunge from the game camera. Blending a little idle under the
+   walk shortens the stride and keeps the torso upright. */
+function blendLocomotion(ch, name, walkW, idleW) {
+  var ud = ch.userData;
+  var next = ud.actions && ud.actions[name];
+  var idl = ud.actions && ud.actions.idle;
+  if (!next || !idl) { playAction(ch, name, 0.18); return; }
+  if (ud.current === name && ud.locoOn) return;
+  var prev = ud.current ? ud.actions[ud.current] : null;
+  if (prev && prev !== next && prev !== idl) prev.fadeOut(0.18);
+  idl.reset(); idl.setEffectiveWeight(idleW); idl.play();
+  next.reset(); next.setEffectiveWeight(walkW); next.play();
+  ud.current = name; ud.locoOn = true;
 }
 
 function dimHex(hex, k) {
@@ -7020,7 +7047,8 @@ function syncCharacter(ch, x, y, ang, opts) {
   } else if (opts.strike) {
     /* mid-strike, let the clip run */
   } else if (moved) {
-    playAction(ch, opts.run ? 'sprint' : 'walk', 0.18);
+    if (opts.run) blendLocomotion(ch, 'sprint', 0.80, 0.20);
+    else blendLocomotion(ch, 'walk', 0.65, 0.35);
   } else {
     playAction(ch, 'idle', 0.22);
   }
